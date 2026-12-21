@@ -15,8 +15,9 @@ A modern, real-time Android messaging app built with **Kotlin**, **Jetpack Compo
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![Firebase](https://img.shields.io/badge/Firebase-Auth%20%7C%20Firestore-FFCA28?style=for-the-badge&logo=firebase&logoColor=black)](https://firebase.google.com)
 
+[![Download APK](https://img.shields.io/badge/Download-APK%20v2.1-16A34A?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Obaidur-Rubayet/NexusChat/releases/latest)
 [![App Check](https://img.shields.io/badge/App%20Check-reCAPTCHA%20Enterprise-00C2A8?style=for-the-badge&logo=googlecloud&logoColor=white)](https://firebase.google.com/docs/app-check)
-[![Version](https://img.shields.io/badge/Version-2.1-2563EB?style=for-the-badge)](https://github.com/Obaidur-Rubayet/NexusChat)
+[![Version](https://img.shields.io/badge/Version-2.1-2563EB?style=for-the-badge)](https://github.com/Obaidur-Rubayet/NexusChat/releases/latest)
 [![Rules Tests](https://img.shields.io/badge/Rules%20Tests-29%20passing-16A34A?style=for-the-badge&logo=firebase&logoColor=white)](firestore.test.js)
 [![Status](https://img.shields.io/badge/Status-Active%20Development-F59E0B?style=for-the-badge)](#-roadmap)
 
@@ -97,6 +98,12 @@ Nexus Chat takes the boring security parts seriously:
 ---
 
 ## 🚀 Getting Started
+
+### Download the app
+
+Grab the latest signed release APK from the [**Releases page →**](https://github.com/Obaidur-Rubayet/NexusChat/releases/latest) (`app-release.apk`, ~4.8 MB, Android 7.0+).
+
+> Installing outside the Play Store may show a Play Protect "unknown developer" prompt — tap **Install anyway**. If you previously installed a debug build, uninstall it first (different signature).
 
 ### Prerequisites
 
