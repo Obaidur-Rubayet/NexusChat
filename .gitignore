@@ -1,46 +1,24 @@
 *.iml
 .gradle
 .kotlin
+/.idea
 /local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
+local.properties
 .DS_Store
 /build
+/app/build
 /captures
 .externalNativeBuild
 .cxx
-local.properties
+
+# Secrets: never commit signing keys, credentials or local env files
 .env
+.env.*
+!.env.example
+*.jks
+*.keystore
 debug.keystore
-*-debug.log
-# Android build outputs
-**/build/
-*.apk
+release-credentials*
+google-services.json.bak
 *.aab
-
-# Firebase configuration and credentials
-**/google-services.json
-.env.*
-!.env.example
-service-account*.json
-
-# Signing keys and secrets
-*.jks
-*.keystore
-keystore.properties
-
-# Local secrets
-secrets.properties
-.env
-.env.*
-!.env.example
-local.properties
-**/build/
-**/google-services.json
-*.jks
-*.keystore
-secrets.properties
+*-debug.log

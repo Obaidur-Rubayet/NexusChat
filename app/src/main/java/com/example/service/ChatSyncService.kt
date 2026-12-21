@@ -1,6 +1,7 @@
 package com.example.service
 
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -17,11 +18,22 @@ import com.example.model.Conversation
 import com.example.util.NotificationHelper
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class ChatSyncService : Service() {
 
     private lateinit var chatRepository: ChatRepository
     private var listenerRegistration: ListenerRegistration? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var presenceJob: Job? = null
+    private var activeUid: String? = null
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -30,13 +42,10 @@ class ChatSyncService : Service() {
         super.onCreate()
         try {
             chatRepository = ChatRepository(this)
-            val notification = NotificationHelper.getServiceNotification(this)
+            val isOnlineActive = isManuallyActive(this)
+            val notification = NotificationHelper.getServiceNotification(this, isOnlineActive)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                } else {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                }
+                val serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
                 ServiceCompat.startForeground(
                     this,
                     NotificationHelper.SERVICE_NOTIFICATION_ID,
@@ -60,10 +69,41 @@ class ChatSyncService : Service() {
             return START_NOT_STICKY
         }
 
+        if (activeUid != null && activeUid != uid) {
+            listenerRegistration?.remove()
+            listenerRegistration = null
+            presenceJob?.cancel()
+            presenceJob = null
+        }
+        activeUid = uid
+
         prefs.edit().putString("last_logged_in_uid", uid).apply()
 
+        // Update service notification to reflect current Active/Offline status
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.notify(
+                NotificationHelper.SERVICE_NOTIFICATION_ID,
+                NotificationHelper.getServiceNotification(this, isManuallyActive(this))
+            )
+        } catch (_: Exception) {}
+
         startListening(uid)
+        startBackgroundPresenceSync(uid)
         return START_STICKY
+    }
+
+    private fun startBackgroundPresenceSync(uid: String) {
+        if (presenceJob?.isActive == true) return
+        presenceJob = serviceScope.launch {
+            while (isActive) {
+                try {
+                    // WhatsApp style: online only while the app is in the foreground
+                    chatRepository.updatePresence(isAppInForeground, uid)
+                } catch (_: Exception) {}
+                delay(45_000L)
+            }
+        }
     }
 
     private fun getLastSeenTimestamp(convId: String): Long {
@@ -87,7 +127,7 @@ class ChatSyncService : Service() {
 
         try {
             listenerRegistration = chatRepository.db.collection("conversations")
-                .whereArrayContains("memberUids", uid)
+                .whereArrayContains("visibleFor", uid)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "Sync snapshot error: ${error.message}")
@@ -112,7 +152,9 @@ class ChatSyncService : Service() {
 
                         if (conv.lastMessageTimestamp > prevTime && conv.lastMessageText.isNotBlank()) {
                             val isPlaceholder = conv.lastMessageText == "Conversation started" ||
-                                    conv.lastMessageText == "Group created"
+                                    conv.lastMessageText == "Group created" ||
+                                    conv.lastMessageText == "Messages cleared" ||
+                                    conv.lastMessageText == "Message deleted"
 
                             val isMyMessage = if (conv.lastMessageSenderUid.isNotBlank()) {
                                 conv.lastMessageSenderUid == uid
@@ -121,30 +163,29 @@ class ChatSyncService : Service() {
                                 myName.isNotBlank() && myName != "User" && conv.lastMessageSenderName == myName
                             }
 
+                            val isMuted = conv.mutedBy.contains(uid)
                             val isUserLookingAtThisChat = isAppInForeground && activeConversationId == conv.id
 
-                            if (!isPlaceholder && !isMyMessage && !isUserLookingAtThisChat) {
-                                // If the app is closed, minimized or in background, send system notification
-                                if (!isAppInForeground) {
-                                    val cleanTitle = if (conv.isGroup) {
-                                        conv.title.ifBlank { "Group Room" }
-                                    } else {
-                                        val partner = conv.memberNames.entries.firstOrNull { it.key != uid }?.value
-                                        val name = partner ?: conv.title
-                                        if (name.contains("@")) name.substringBefore("@") else name.ifBlank { "Direct Chat" }
-                                    }
-                                    val senderName = if (conv.lastMessageSenderName.contains("@")) {
-                                        conv.lastMessageSenderName.substringBefore("@")
-                                    } else conv.lastMessageSenderName.ifBlank { "Someone" }
-
-                                    NotificationHelper.showMessageNotification(
-                                        context = this@ChatSyncService,
-                                        conversationId = conv.id,
-                                        title = cleanTitle,
-                                        message = "$senderName: ${conv.lastMessageText}",
-                                        notificationId = Math.abs(conv.id.hashCode())
-                                    )
+                            if (!isPlaceholder && !isMyMessage && !isMuted && !isUserLookingAtThisChat) {
+                                val cleanTitle = if (conv.isGroupChat) {
+                                    conv.title.ifBlank { "Group Room" }
+                                } else {
+                                    val partner = conv.memberNames.entries.firstOrNull { it.key != uid }?.value
+                                    val name = partner ?: conv.title
+                                    if (name.contains("@")) name.substringBefore("@") else name.ifBlank { "Direct Chat" }
                                 }
+                                val senderName = if (conv.lastMessageSenderName.contains("@")) {
+                                    conv.lastMessageSenderName.substringBefore("@")
+                                } else conv.lastMessageSenderName.ifBlank { "Someone" }
+
+                                NotificationHelper.showMessageNotification(
+                                    context = this@ChatSyncService,
+                                    conversationId = conv.id,
+                                    title = cleanTitle,
+                                    message = "$senderName: ${conv.lastMessageText}",
+                                    notificationId = Math.abs(conv.id.hashCode()),
+                                    messageTimestamp = conv.lastMessageTimestamp
+                                )
                             }
                             setLastSeenTimestamp(conv.id, conv.lastMessageTimestamp)
                         }
@@ -159,23 +200,70 @@ class ChatSyncService : Service() {
         super.onTaskRemoved(rootIntent)
         isAppInForeground = false
         activeConversationId = null
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: prefs.getString("last_logged_in_uid", null)
+        if (!uid.isNullOrBlank()) {
+            // WhatsApp style: mark offline (last seen) when the app/task is removed
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    chatRepository.updatePresence(false, uid)
+                } catch (_: Exception) {}
+            }
+            // Schedule immediate service restart so background message listener stays connected 24/7
+            try {
+                val restartIntent = Intent(applicationContext, ChatSyncService::class.java).apply {
+                    setPackage(packageName)
+                }
+                val restartPendingIntent = PendingIntent.getService(
+                    applicationContext,
+                    1001,
+                    restartIntent,
+                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                alarmManager?.set(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + 1000L,
+                    restartPendingIntent
+                )
+            } catch (_: Exception) {}
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        presenceJob?.cancel()
+        serviceScope.cancel()
         listenerRegistration?.remove()
         listenerRegistration = null
     }
 
     companion object {
         private const val TAG = "ChatSyncService"
-        private const val PREFS_NAME = "nexus_chat_sync_prefs"
+        const val PREFS_NAME = "nexus_chat_sync_prefs"
+        private const val KEY_MANUALLY_ACTIVE = "is_manually_active"
 
         @Volatile
         var isAppInForeground: Boolean = false
 
         @Volatile
         var activeConversationId: String? = null
+
+        fun isManuallyActive(context: Context): Boolean {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return prefs.getBoolean(KEY_MANUALLY_ACTIVE, true)
+        }
+
+        fun setManuallyActive(context: Context, isActive: Boolean) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(KEY_MANUALLY_ACTIVE, isActive).apply()
+            try {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.notify(
+                    NotificationHelper.SERVICE_NOTIFICATION_ID,
+                    NotificationHelper.getServiceNotification(context, isActive)
+                )
+            } catch (_: Exception) {}
+        }
 
         fun start(context: Context) {
             try {

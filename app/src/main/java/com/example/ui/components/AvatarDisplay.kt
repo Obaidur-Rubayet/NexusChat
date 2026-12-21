@@ -1,38 +1,74 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.size
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.imageResource
-import androidx.compose.ui.unit.dp
 import com.example.R
+
+private object AvatarBitmapCache {
+    private const val ROWS = 4
+    private const val COLS = 5
+    private const val TOTAL_AVATARS = ROWS * COLS
+
+    @Volatile
+    private var cachedSlices: Array<ImageBitmap>? = null
+
+    fun getAvatarSlice(resources: Resources, avatarId: Int): ImageBitmap {
+        val safeId = avatarId.coerceIn(0, TOTAL_AVATARS - 1)
+        cachedSlices?.let { return it[safeId] }
+
+        synchronized(this) {
+            cachedSlices?.let { return it[safeId] }
+
+            val options = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val gridBitmap = BitmapFactory.decodeResource(resources, R.drawable.avatar_grid, options)
+            val cellWidth = (gridBitmap.width / COLS).coerceAtLeast(1)
+            val cellHeight = (gridBitmap.height / ROWS).coerceAtLeast(1)
+
+            val slices = Array(TOTAL_AVATARS) { index ->
+                val row = index / COLS
+                val col = index % COLS
+                val x = (col * cellWidth).coerceAtMost(gridBitmap.width - cellWidth)
+                val y = (row * cellHeight).coerceAtMost(gridBitmap.height - cellHeight)
+                // Crop and scale each cell to a clean 160x160 hardware-friendly bitmap
+                val cropped = Bitmap.createBitmap(gridBitmap, x, y, cellWidth, cellHeight)
+                val scaled = if (cellWidth != 160 || cellHeight != 160) {
+                    Bitmap.createScaledBitmap(cropped, 160, 160, true).also {
+                        if (it !== cropped) cropped.recycle()
+                    }
+                } else {
+                    cropped
+                }
+                scaled.asImageBitmap()
+            }
+            gridBitmap.recycle()
+            cachedSlices = slices
+            return slices[safeId]
+        }
+    }
+}
 
 @Composable
 fun AvatarDisplay(avatarId: Int, modifier: Modifier = Modifier) {
-    val bitmap = ImageBitmap.imageResource(id = R.drawable.avatar_grid)
-    
-    val rows = 4
-    val cols = 5
-    
-    val avatarWidth = bitmap.width / cols
-    val avatarHeight = bitmap.height / rows
-    
-    val row = avatarId / cols
-    val col = avatarId % cols
-    
-    Canvas(modifier = modifier) {
-        // Draw the specific part of the grid
-        val srcRect = android.graphics.Rect(col * avatarWidth, row * avatarHeight, (col + 1) * avatarWidth, (row + 1) * avatarHeight)
-        val dstRect = android.graphics.Rect(0, 0, size.width.toInt(), size.height.toInt())
-        
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawBitmap(bitmap.asAndroidBitmap(), srcRect, dstRect, null)
-        }
+    val context = LocalContext.current
+    val imageBitmap = remember(avatarId) {
+        AvatarBitmapCache.getAvatarSlice(context.resources, avatarId)
     }
+
+    Image(
+        bitmap = imageBitmap,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+    )
 }

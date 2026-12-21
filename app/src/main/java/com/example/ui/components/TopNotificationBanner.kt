@@ -110,19 +110,17 @@ fun TopNotificationBanner(
                     .padding(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0xFF0F172A),
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(16.dp, RoundedCornerShape(18.dp), spotColor = accentColor)
+                        .shadow(12.dp, RoundedCornerShape(22.dp), spotColor = com.example.ui.theme.SoftTileDarkShadow)
                         .border(
-                            1.5.dp,
-                            Brush.horizontalGradient(
-                                listOf(accentColor, NexusBlue, accentColor.copy(alpha = 0.5f))
-                            ),
-                            RoundedCornerShape(18.dp)
+                            1.2.dp,
+                            com.example.ui.theme.GlassActiveBorderBrush,
+                            RoundedCornerShape(22.dp)
                         )
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(22.dp))
                         .clickable {
                             notification.conversationId?.let { convId ->
                                 onClick?.invoke(convId)
@@ -138,35 +136,14 @@ fun TopNotificationBanner(
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Icon Badge
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            if (notification.isSent) listOf(NexusCyan, Color(0xFF00E5FF))
-                                            else listOf(Color(0xFF6C63FF), NexusBlue)
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (notification.isSent) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = "Sent",
-                                        tint = Color(0xFF003840),
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.MarkChatUnread,
-                                        contentDescription = "New Message",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
+                            // Soft 3D Squircle Icon Badge
+                            com.example.ui.theme.Soft3DIconTile(
+                                icon = if (notification.isSent) Icons.Default.CheckCircle else Icons.Default.MarkChatUnread,
+                                contentDescription = if (notification.isSent) "Sent" else "New Message",
+                                tileSize = 42.dp,
+                                iconSize = 21.dp,
+                                cornerRadius = 13.dp
+                            )
 
                             Spacer(modifier = Modifier.width(12.dp))
 
@@ -180,8 +157,8 @@ fun TopNotificationBanner(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(accentColor.copy(alpha = 0.2f))
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(MaterialTheme.colorScheme.primaryContainer)
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
                                             Text(
@@ -191,7 +168,7 @@ fun TopNotificationBanner(
                                                     fontSize = 9.sp,
                                                     letterSpacing = 0.8.sp
                                                 ),
-                                                color = accentColor
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
                                             )
                                         }
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -201,7 +178,7 @@ fun TopNotificationBanner(
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 13.sp
                                             ),
-                                            color = Color.White,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -210,7 +187,7 @@ fun TopNotificationBanner(
                                     Text(
                                         text = "Just now",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                        color = Color.White.copy(alpha = 0.5f)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
 
@@ -222,7 +199,7 @@ fun TopNotificationBanner(
                                         fontSize = 13.sp,
                                         lineHeight = 16.sp
                                     ),
-                                    color = Color.White.copy(alpha = 0.9f),
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -238,7 +215,7 @@ fun TopNotificationBanner(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Dismiss",
-                                    tint = Color.White.copy(alpha = 0.6f),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -249,13 +226,13 @@ fun TopNotificationBanner(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(2.5.dp)
-                                .background(Color.White.copy(alpha = 0.1f))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(animatedProgress)
                                     .height(2.5.dp)
-                                    .background(accentColor)
+                                    .background(MaterialTheme.colorScheme.primary)
                             )
                         }
                     }

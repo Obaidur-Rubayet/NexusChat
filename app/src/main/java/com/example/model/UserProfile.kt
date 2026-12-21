@@ -18,5 +18,6 @@ data class UserProfile(
     val isOnline: Boolean = false,
     val lastSeen: Long = System.currentTimeMillis(),
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val blockedUsers: List<String> = emptyList()
 )

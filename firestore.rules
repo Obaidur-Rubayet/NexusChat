@@ -6,6 +6,127 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Conversation / message access is limited to the conversation's own members.
+    function isMember(conversationData) {
+      return isSignedIn()
+        && conversationData != null
+        && request.auth.uid in conversationData.memberUids;
+    }
+
+    function isGroupChat(conversationData) {
+      return conversationData.get('isGroup', false)
+        || conversationData.get('category', '') == 'Groups';
+    }
+
+    // Legacy groups without groupAdminUids keep the old "any member is admin" behavior.
+    function isGroupAdmin(conversationData) {
+      return isGroupChat(conversationData) && (
+        conversationData.get('groupAdminUids', []).size() == 0
+        || request.auth.uid in conversationData.get('groupAdminUids', [])
+      );
+    }
+
+    // --- Blocking (private blockedUsers list, checked server-side) ---
+
+    function isUserBlockedBy(ownerUid, targetUid) {
+      return exists(/databases/$(database)/documents/users/$(ownerUid)/private/profile)
+        && get(/databases/$(database)/documents/users/$(ownerUid)/private/profile).data.keys().hasAny(['blockedUsers'])
+        && targetUid in get(/databases/$(database)/documents/users/$(ownerUid)/private/profile).data.get('blockedUsers', []);
+    }
+
+    function isBlockedBy(ownerUid) {
+      return isUserBlockedBy(ownerUid, request.auth.uid);
+    }
+
+    function partnerUid(conversationData) {
+      return conversationData.memberUids[0] == request.auth.uid
+        ? conversationData.memberUids[1]
+        : conversationData.memberUids[0];
+    }
+
+    function isDirectChat(conversationData) {
+      return !isGroupChat(conversationData) && conversationData.memberUids.size() == 2;
+    }
+
+    // The other member blocked the current user
+    function isBlockedByPartner(conversationData) {
+      return isDirectChat(conversationData) && isBlockedBy(partnerUid(conversationData));
+    }
+
+    // The current user blocked the other member
+    function hasBlockedPartner(conversationData) {
+      return isDirectChat(conversationData)
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/private/profile)
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)/private/profile).data.keys().hasAny(['blockedUsers'])
+        && partnerUid(conversationData) in get(/databases/$(database)/documents/users/$(request.auth.uid)/private/profile).data.blockedUsers;
+    }
+
+    function conversationData(conversationId) {
+      return get(/databases/$(database)/documents/conversations/$(conversationId)).data;
+    }
+
+    // List visibility is a separate field because list rules cannot filter per document by private block lists.
+    // Direct chats: a member stays in visibleFor unless the other member has blocked them.
+    // Group chats: visibleFor must always equal memberUids.
+    function newlyVisibleUids() {
+      return request.resource.data.visibleFor.removeAll(resource.data.get('visibleFor', []));
+    }
+
+    function directVisibleForUpdateValid() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['visibleFor'])
+        || (
+          !isGroupChat(resource.data)
+          && isDirectChat(resource.data)
+          && request.resource.data.visibleFor.hasOnly(resource.data.memberUids)
+          && newlyVisibleUids().hasOnly([request.auth.uid, partnerUid(resource.data)])
+          && resource.data.get('visibleFor', []).removeAll(request.resource.data.visibleFor).hasOnly([request.auth.uid, partnerUid(resource.data)])
+          // Re-adding yourself is only allowed when the partner has not blocked you.
+          && (!(request.auth.uid in newlyVisibleUids()) || !isUserBlockedBy(partnerUid(resource.data), request.auth.uid))
+          // Re-adding the partner is only allowed after you have unblocked them.
+          && (!(partnerUid(resource.data) in newlyVisibleUids()) || !isUserBlockedBy(request.auth.uid, partnerUid(resource.data)))
+        );
+    }
+
+    // Blocked users cannot read the conversation's messages
+    function canReadMessages(conversationId) {
+      return isMember(conversationData(conversationId))
+        && !isBlockedByPartner(conversationData(conversationId));
+    }
+
+    // Neither side can send while either has blocked the other
+    function canSendInConversation(conversationId) {
+      return canReadMessages(conversationId)
+        && !hasBlockedPartner(conversationData(conversationId));
+    }
+
+    // Member-scoped maps (memberNames, lastReadTimestamps, clearedAt, deletedAt) may only touch the caller's own key.
+    function memberScopedFieldsValid() {
+      return (
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberNames'])
+        || request.resource.data.get('memberNames', {}).diff(resource.data.get('memberNames', {})).affectedKeys().hasOnly([request.auth.uid])
+      ) && (
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastReadTimestamps'])
+        || request.resource.data.get('lastReadTimestamps', {}).diff(resource.data.get('lastReadTimestamps', {})).affectedKeys().hasOnly([request.auth.uid])
+      ) && (
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['clearedAt'])
+        || request.resource.data.get('clearedAt', {}).diff(resource.data.get('clearedAt', {})).affectedKeys().hasOnly([request.auth.uid])
+      ) && (
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['deletedAt'])
+        || request.resource.data.get('deletedAt', {}).diff(resource.data.get('deletedAt', {})).affectedKeys().hasOnly([request.auth.uid])
+      );
+    }
+
+    // Per-user flag lists (mutedBy, pinnedBy) may only change the caller's own membership.
+    function ownFlagsValid() {
+      return (
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['mutedBy'])
+        || resource.data.get('mutedBy', []).removeAll([request.auth.uid]) == request.resource.data.get('mutedBy', []).removeAll([request.auth.uid])
+      ) && (
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pinnedBy'])
+        || resource.data.get('pinnedBy', []).removeAll([request.auth.uid]) == request.resource.data.get('pinnedBy', []).removeAll([request.auth.uid])
+      );
+    }
+
     // Default deny catch-all
     match /{document=**} {
       allow read, write: if false;
@@ -13,28 +134,114 @@ service cloud.firestore {
 
     // Users Collection
     match /users/{userId} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn() && request.auth.uid == userId;
+      // A user who blocked the caller is not readable directly (presence / profile fields).
+      allow get: if isSignedIn() && !isBlockedBy(userId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.auth.uid == userId
+        && !request.resource.data.keys().hasAny(['email', 'phoneNumber', 'blockedUsers']);
+      allow delete: if false;
+
+      // Owner-only private profile fields (email, phoneNumber, blockedUsers)
+      match /private/{docId} {
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
+      }
 
       // Presence Subcollection
       match /status/{docId} {
-        allow read: if isSignedIn();
+        allow read: if isSignedIn() && !isBlockedBy(userId);
         allow write: if isSignedIn() && request.auth.uid == userId;
       }
     }
 
     // Conversations Collection
     match /conversations/{conversationId} {
-      allow read, write: if isSignedIn();
+      // Blocked users cannot read a single conversation document (metadata/preview).
+      allow get: if isMember(resource.data) && !isBlockedByPartner(resource.data);
+      // Lists can only query visibleFor array-contains; blocked direct-chat users are removed from visibleFor.
+      allow list: if isSignedIn() && request.auth.uid in resource.data.visibleFor;
+      allow create: if isSignedIn()
+        && request.auth.uid in request.resource.data.memberUids
+        && request.resource.data.get('visibleFor', []) == request.resource.data.memberUids
+        && (
+          isGroupChat(request.resource.data)
+          || (
+            request.resource.data.memberUids.size() == 2
+            && !isUserBlockedBy(request.auth.uid, partnerUid(request.resource.data))
+            && !isUserBlockedBy(partnerUid(request.resource.data), request.auth.uid)
+          )
+        )
+        && (
+          !isGroupChat(request.resource.data)
+          || (
+            request.auth.uid in request.resource.data.get('groupAdminUids', [])
+            && request.resource.data.get('groupAdminUids', []).hasOnly(request.resource.data.memberUids)
+          )
+        )
+        && request.resource.data.get('memberNames', {}).keys().hasOnly(request.resource.data.memberUids);
+      allow update: if isMember(resource.data) && (
+        // Group admins manage group metadata and membership
+        (isGroupAdmin(resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'photoUrl', 'category',
+          'memberUids', 'memberNames', 'groupAdminUids', 'visibleFor'
+        ]) && request.resource.data.get('visibleFor', []) == request.resource.data.memberUids)
+        // Any member can update chat preview, own read receipts, pins, own mutes and own per-user state
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderUid', 'lastMessageTimestamp',
+            'lastReadTimestamps', 'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSender',
+            'mutedBy', 'pinnedBy', 'memberNames', 'clearedAt', 'deletedAt', 'visibleFor'
+          ])
+          && memberScopedFieldsValid()
+          && ownFlagsValid()
+          && directVisibleForUpdateValid()
+        )
+        // A non-admin member may only remove themselves (leave group / direct chat)
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'memberNames', 'groupAdminUids', 'visibleFor'])
+          && request.resource.data.get('visibleFor', []) == request.resource.data.memberUids
+          && !(request.auth.uid in request.resource.data.memberUids)
+          && resource.data.memberUids.hasAll(request.resource.data.memberUids)
+          && request.resource.data.memberUids.size() == resource.data.memberUids.size() - 1
+          && !(request.auth.uid in request.resource.data.get('groupAdminUids', []))
+          && resource.data.get('groupAdminUids', []).hasAll(request.resource.data.get('groupAdminUids', []))
+          && request.resource.data.get('memberNames', {}).diff(resource.data.get('memberNames', {})).affectedKeys().hasOnly([request.auth.uid])
+        )
+      );
+      // Chats are deleted per-user via deletedAt; shared conversation documents are never removed.
+      allow delete: if false;
 
       // Messages Subcollection
       match /messages/{messageId} {
-        allow read, write: if isSignedIn();
+        allow get, list: if canReadMessages(conversationId);
+        allow create: if canSendInConversation(conversationId)
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.get('deletedFor', []).size() == 0;
+        allow update: if canSendInConversation(conversationId)
+          && (
+            // Sender can edit only the text of their message; any member can react or delete it for themselves
+            (resource.data.senderUid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'isEdited']))
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reaction'])
+            || (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletedFor'])
+              && !(request.auth.uid in resource.data.get('deletedFor', []))
+              && request.resource.data.deletedFor.hasAll(resource.data.get('deletedFor', []))
+              && request.resource.data.deletedFor.size() == resource.data.get('deletedFor', []).size() + 1
+              && request.auth.uid in request.resource.data.deletedFor
+            )
+          );
+        // Delete-for-everyone is sender-only; other members use deletedFor (delete-for-me).
+        allow delete: if canSendInConversation(conversationId)
+          && resource.data.senderUid == request.auth.uid;
       }
 
       // Typing Indicator Subcollection
       match /typing/{userId} {
-        allow read, write: if isSignedIn();
+        allow get, list: if canReadMessages(conversationId);
+        allow write: if isSignedIn()
+          && request.auth.uid == userId
+          && canSendInConversation(conversationId);
       }
     }
   }

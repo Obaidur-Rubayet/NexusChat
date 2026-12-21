@@ -3,9 +3,11 @@ package com.example
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -41,6 +43,9 @@ import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -48,26 +53,56 @@ class MainActivity : ComponentActivity() {
     private lateinit var chatRepository: ChatRepository
     private val pendingConversationId = mutableStateOf<String?>(null)
 
+    private fun extractValidatedConversationId(intent: Intent?): String? {
+        val raw = intent?.getStringExtra("conversation_id")?.trim() ?: return null
+        // Allow only valid alphanumeric, underscore, or hyphen conversation IDs up to 128 chars (CWE-20)
+        val validPattern = Regex("^[a-zA-Z0-9_-]{1,128}$")
+        return if (validPattern.matches(raw)) raw else null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         NotificationHelper.createNotificationChannel(this)
 
-        pendingConversationId.value = intent.getStringExtra("conversation_id")
+        pendingConversationId.value = extractValidatedConversationId(intent)
 
         authManager = AuthManager(this)
         chatRepository = ChatRepository(this)
 
+        val themePrefs = getSharedPreferences("nexus_theme_prefs", Context.MODE_PRIVATE)
+        val initialDark = themePrefs.getBoolean("dark_mode_soft_v1", false)
+
         setContent {
-            NexusChatTheme {
+            var isDarkTheme by remember { mutableStateOf(initialDark) }
+            NexusChatTheme(darkTheme = isDarkTheme) {
                 NexusChatRoot(
                     authManager = authManager,
                     chatRepository = chatRepository,
                     pendingConversationId = pendingConversationId.value,
                     onClearPendingConversation = { pendingConversationId.value = null },
+                    isDarkTheme = isDarkTheme,
+                    onToggleTheme = {
+                        val next = !isDarkTheme
+                        isDarkTheme = next
+                        themePrefs.edit().putBoolean("dark_mode_soft_v1", next).apply()
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ChatSyncService.isAppInForeground = true
+        val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+        if (uid != null) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    chatRepository.updatePresence(true, uid)
+                } catch (_: Exception) {}
             }
         }
     }
@@ -75,21 +110,21 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         ChatSyncService.isAppInForeground = true
-        if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser != null) {
-            ChatSyncService.start(this)
-        }
-    }
-
-    override fun onPause() {
-        super.onPause()
-        ChatSyncService.isAppInForeground = false
-        ChatSyncService.activeConversationId = null
     }
 
     override fun onStop() {
         super.onStop()
         ChatSyncService.isAppInForeground = false
         ChatSyncService.activeConversationId = null
+        // WhatsApp style: mark offline (last seen) when the app goes to the background
+        val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+        if (uid != null) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    chatRepository.updatePresence(false, uid)
+                } catch (_: Exception) {}
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -101,8 +136,8 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val convId = intent.getStringExtra("conversation_id")
-        if (!convId.isNullOrBlank()) {
+        val convId = extractValidatedConversationId(intent)
+        if (convId != null) {
             pendingConversationId.value = convId
         }
     }
@@ -114,6 +149,8 @@ fun NexusChatRoot(
     chatRepository: ChatRepository,
     pendingConversationId: String?,
     onClearPendingConversation: () -> Unit,
+    isDarkTheme: Boolean = true,
+    onToggleTheme: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val currentUser by authManager.currentUser.collectAsStateWithLifecycle()
@@ -122,6 +159,7 @@ fun NexusChatRoot(
         SignInScreen(
             authManager = authManager,
             onAuthSuccess = { /* authStateListener automatically triggers recomposition */ },
+            isDarkTheme = isDarkTheme,
             modifier = modifier
         )
     } else {
@@ -131,6 +169,8 @@ fun NexusChatRoot(
             chatRepository = chatRepository,
             pendingConversationId = pendingConversationId,
             onClearPendingConversation = onClearPendingConversation,
+            isDarkTheme = isDarkTheme,
+            onToggleTheme = onToggleTheme,
             modifier = modifier
         )
     }
@@ -143,6 +183,8 @@ fun NexusChatAuthenticated(
     chatRepository: ChatRepository,
     pendingConversationId: String?,
     onClearPendingConversation: () -> Unit,
+    isDarkTheme: Boolean = true,
+    onToggleTheme: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -158,10 +200,18 @@ fun NexusChatAuthenticated(
     ) { /* Permission granted or denied */ }
 
     LaunchedEffect(Unit) {
+        // Allow initial Compose frame and SurfaceSyncGroup transaction to complete cleanly
+        delay(800L)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasPerm) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
-        // Start background message sync service
+        // Start 24/7 background message sync service
         ChatSyncService.start(context)
     }
 
@@ -169,11 +219,15 @@ fun NexusChatAuthenticated(
         ChatSyncService.activeConversationId = selectedConversation?.id
     }
 
-    val userProfile by chatRepository.observeUserProfile(currentUser.uid)
-        .collectAsStateWithLifecycle(initialValue = null)
+    val userProfileFlow = remember(currentUser.uid, chatRepository) {
+        chatRepository.observeUserProfile(currentUser.uid)
+    }
+    val userProfile by userProfileFlow.collectAsStateWithLifecycle(initialValue = null)
 
-    val conversationsState by chatRepository.observeConversations(currentUser.uid)
-        .collectAsStateWithLifecycle(initialValue = null)
+    val conversationsFlow = remember(currentUser.uid, chatRepository) {
+        chatRepository.observeConversations(currentUser.uid)
+    }
+    val conversationsState by conversationsFlow.collectAsStateWithLifecycle(initialValue = null)
     val conversations = conversationsState ?: emptyList()
 
     val appStartTime = remember { System.currentTimeMillis() }
@@ -213,7 +267,9 @@ fun NexusChatAuthenticated(
 
             if (isNewMessage) {
                 val isPlaceholder = conv.lastMessageText == "Conversation started" ||
-                        conv.lastMessageText == "Group created"
+                        conv.lastMessageText == "Group created" ||
+                        conv.lastMessageText == "Messages cleared" ||
+                        conv.lastMessageText == "Message deleted"
 
                 val isMyMessage = if (conv.lastMessageSenderUid.isNotBlank()) {
                     conv.lastMessageSenderUid == currentUser.uid
@@ -222,10 +278,11 @@ fun NexusChatAuthenticated(
                     myName.isNotBlank() && myName != "User" && conv.lastMessageSenderName == myName
                 }
 
+                val isMuted = conv.mutedBy.contains(currentUser.uid)
                 val isCurrentChatOpen = selectedConversation?.id == conv.id
 
-                if (!isPlaceholder && !isMyMessage && !isCurrentChatOpen) {
-                    val cleanTitle = if (conv.isGroup) {
+                if (!isPlaceholder && !isMyMessage && !isMuted && !isCurrentChatOpen) {
+                    val cleanTitle = if (conv.isGroupChat) {
                         conv.title.ifBlank { "Group Room" }
                     } else {
                         val partner = conv.memberNames.entries.firstOrNull { it.key != currentUser.uid }?.value
@@ -249,57 +306,73 @@ fun NexusChatAuthenticated(
                         conversationId = conv.id,
                         title = cleanTitle,
                         message = "$senderName: ${conv.lastMessageText}",
-                        notificationId = conv.id.hashCode()
+                        notificationId = Math.abs(conv.id.hashCode()),
+                        messageTimestamp = conv.lastMessageTimestamp
                     )
                 }
             }
         }
         lastSeenTimestamps = currentConversations.associate { it.id to it.lastMessageTimestamp }
-        val prefs = context.getSharedPreferences("nexus_chat_sync_prefs", Context.MODE_PRIVATE)
-        currentConversations.forEach { conv ->
-            prefs.edit().putLong("seen_${conv.id}", conv.lastMessageTimestamp).apply()
-        }
-        prefs.edit().putBoolean("is_initialized", true).apply()
-    }
-
-    // Sync profile & online presence upon authenticated session start
-    LaunchedEffect(currentUser.uid) {
-        chatRepository.syncUserProfile(currentUser)
-        chatRepository.updatePresence(true)
-    }
-
-    DisposableEffect(currentUser.uid) {
-        onDispose {
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    chatRepository.updatePresence(false)
-                } catch (e: Exception) {
-                    // Ignore
+        if (ChatSyncService.isAppInForeground) {
+            withContext(Dispatchers.IO) {
+                val prefs = context.getSharedPreferences("nexus_chat_sync_prefs", Context.MODE_PRIVATE)
+                val editor = prefs.edit()
+                currentConversations.forEach { conv ->
+                    editor.putLong("seen_${conv.id}", conv.lastMessageTimestamp)
                 }
+                editor.putBoolean("is_initialized", true)
+                editor.apply()
             }
+        }
+    }
+
+    // Sync profile once on sign-in (WhatsApp sets online/offline automatically from app lifecycle)
+    LaunchedEffect(currentUser.uid) {
+        withContext(Dispatchers.IO) {
+            chatRepository.syncUserProfile(currentUser, isOnline = true)
         }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (selectedConversation != null) {
-            BackHandler {
-                selectedConversation = null
+        when {
+            showProfileDialog -> {
+                ProfileDialog(
+                    userProfile = userProfile,
+                    currentUserId = currentUser.uid,
+                    authManager = authManager,
+                    chatRepository = chatRepository,
+                    onDismiss = { showProfileDialog = false },
+                    onSignedOut = {
+                        ChatSyncService.stop(context)
+                        showProfileDialog = false
+                        selectedConversation = null
+                    }
+                )
             }
-            ChatDetailScreen(
-                conversation = selectedConversation!!,
-                currentUserId = currentUser.uid,
-                chatRepository = chatRepository,
-                onBackClick = { selectedConversation = null },
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            ConversationListScreen(
-                currentUserId = currentUser.uid,
-                chatRepository = chatRepository,
-                onConversationClick = { conv -> selectedConversation = conv },
-                onProfileClick = { showProfileDialog = true },
-                modifier = Modifier.fillMaxSize()
-            )
+            selectedConversation != null -> {
+                BackHandler {
+                    selectedConversation = null
+                }
+                ChatDetailScreen(
+                    conversation = selectedConversation!!,
+                    currentUserId = currentUser.uid,
+                    chatRepository = chatRepository,
+                    onBackClick = { selectedConversation = null },
+                    isDarkTheme = isDarkTheme,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            else -> {
+                ConversationListScreen(
+                    currentUserId = currentUser.uid,
+                    chatRepository = chatRepository,
+                    onConversationClick = { conv -> selectedConversation = conv },
+                    onProfileClick = { showProfileDialog = true },
+                    isDarkTheme = isDarkTheme,
+                    onToggleTheme = onToggleTheme,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // Top Heads-Up Notification Banner
@@ -309,25 +382,11 @@ fun NexusChatAuthenticated(
             onClick = { convId ->
                 val targetConv = conversations.firstOrNull { it.id == convId }
                 if (targetConv != null) {
+                    showProfileDialog = false
                     selectedConversation = targetConv
                 }
             },
             modifier = Modifier.align(Alignment.TopCenter)
-        )
-    }
-
-    if (showProfileDialog) {
-        ProfileDialog(
-            userProfile = userProfile,
-            currentUserId = currentUser.uid,
-            authManager = authManager,
-            chatRepository = chatRepository,
-            onDismiss = { showProfileDialog = false },
-            onSignedOut = {
-                ChatSyncService.stop(context)
-                showProfileDialog = false
-                selectedConversation = null
-            }
         )
     }
 }

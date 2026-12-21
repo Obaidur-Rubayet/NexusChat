@@ -9,7 +9,9 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED || intent?.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             val currentUser = FirebaseAuth.getInstance().currentUser
-            if (currentUser != null) {
+            val savedUid = context.getSharedPreferences(ChatSyncService.PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("last_logged_in_uid", null)
+            if (currentUser != null || !savedUid.isNullOrBlank()) {
                 ChatSyncService.start(context)
             }
         }

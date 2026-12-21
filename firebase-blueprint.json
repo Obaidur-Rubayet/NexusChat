@@ -6,18 +6,29 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "description": "Unique Firebase user ID" },
-        "email": { "type": "string", "description": "User email address" },
+        "email": { "type": "string", "description": "Owner-only email address. Stored at /users/{userId}/private/profile, never in the public user document." },
         "displayName": { "type": "string", "description": "User display name" },
         "username": { "type": "string", "description": "Unique username handle" },
         "usernameNormalized": { "type": "string", "description": "Normalized lowercase username" },
         "photoUrl": { "type": "string", "description": "Profile picture URL or preset" },
         "bio": { "type": "string", "description": "User status bio" },
-        "phoneNumber": { "type": "string", "description": "Phone number" },
+        "phoneNumber": { "type": "string", "description": "Owner-only phone number. Stored at /users/{userId}/private/profile, never in the public user document." },
         "isEmailVerified": { "type": "boolean", "description": "Email verified flag" },
         "createdAt": { "type": "integer", "description": "Creation timestamp in millis" },
         "updatedAt": { "type": "integer", "description": "Last update timestamp in millis" }
       },
       "required": ["uid"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Owner-only private profile fields readable and writable only by the user themselves",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "Account email address" },
+        "phoneNumber": { "type": "string", "description": "Account phone number" },
+        "blockedUsers": { "type": "array", "description": "UIDs of users blocked by this user" }
+      },
+      "required": []
     },
     "Conversation": {
       "title": "Conversation",
@@ -32,7 +43,9 @@
         "lastMessageText": { "type": "string", "description": "Last message snippet" },
         "lastMessageTimestamp": { "type": "integer", "description": "Last message timestamp" },
         "photoUrl": { "type": "string", "description": "Group or room avatar URL" },
-        "category": { "type": "string", "description": "Conversation category tag" }
+        "category": { "type": "string", "description": "Conversation category tag" },
+        "clearedAt": { "type": "object", "description": "Per-user clear timestamps (uid -> millis); messages at or before this time are hidden for that user" },
+        "deletedAt": { "type": "object", "description": "Per-user delete timestamps (uid -> millis); the chat is hidden for that user until a newer message arrives" }
       },
       "required": ["id", "memberUids"]
     },
@@ -43,16 +56,17 @@
       "properties": {
         "senderUid": { "type": "string", "description": "UID of the message sender" },
         "senderName": { "type": "string", "description": "Display name of sender" },
-        "text": { "type": "string", "description": "Plaintext message if unencrypted" },
-        "ciphertext": { "type": "string", "description": "AES-256 encrypted payload" },
-        "iv": { "type": "string", "description": "Encryption initialization vector" },
+        "text": { "type": "string", "description": "Plaintext message content. Stored in Firestore (encrypted in transit and at rest by Firebase); end-to-end encryption is NOT implemented." },
+        "ciphertext": { "type": "string", "description": "Reserved, unused. End-to-end encryption is not implemented." },
+        "iv": { "type": "string", "description": "Reserved, unused. End-to-end encryption is not implemented." },
         "timestamp": { "type": "integer", "description": "Message timestamp" },
-        "isEncrypted": { "type": "boolean", "description": "Whether payload is encrypted" },
+        "isEncrypted": { "type": "boolean", "description": "Reserved; always false until end-to-end encryption is implemented" },
         "attachmentId": { "type": "string", "description": "Attachment ID" },
         "attachmentType": { "type": "string", "description": "Attachment type" },
         "attachmentFileName": { "type": "string", "description": "Attachment file name" },
         "attachmentFileSize": { "type": "integer", "description": "Attachment size" },
-        "attachmentUrl": { "type": "string", "description": "Remote download URL" }
+        "attachmentUrl": { "type": "string", "description": "Remote download URL" },
+        "deletedFor": { "type": "array", "description": "UIDs of members who deleted this message for themselves only" }
       },
       "required": ["senderUid", "timestamp"]
     },
@@ -80,7 +94,11 @@
   "firestore": {
     "/users/{userId}": {
       "schema": "User",
-      "description": "User profile collection"
+      "description": "Public user profile collection readable by signed-in users"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": "UserPrivate",
+      "description": "Owner-only private profile fields"
     },
     "/users/{userId}/status/{docId}": {
       "schema": "UserPresence",

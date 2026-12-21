@@ -1,0 +1,63 @@
+{
+  "project_info": {
+    "project_number": "102539979244",
+    "project_id": "gen-lang-client-0809926331",
+    "storage_bucket": "gen-lang-client-0809926331.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:102539979244:android:0ddf09f17a1b25e9bdf8c9",
+        "android_client_info": {
+          "package_name": "com.nexuschat"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "102539979244-47nr4sunt6k9flvbhmqkcde22bpg3t5l.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.nexuschat",
+            "certificate_hash": "5913893170b67a3b994de31aee254505f21bd402"
+          }
+        },
+        {
+          "client_id": "102539979244-5aav63e159gp86r8cko8919r2cj799rt.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.nexuschat",
+            "certificate_hash": "8b2d8bbe67e6e6b7de487521bfd61974dfffb965"
+          }
+        },
+        {
+          "client_id": "102539979244-digmnks32i82c8k9q7hib60msdti8ous.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.nexuschat",
+            "certificate_hash": "9f72eaf10ce8c2409aaa6f574500990e4ad5f6d2"
+          }
+        },
+        {
+          "client_id": "102539979244-9sttc3m2v9cck5nb7drff8rd5h2cid86.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBDXOSBXYgamugv7OqxNMrSTDgB73YLV2E"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "102539979244-9sttc3m2v9cck5nb7drff8rd5h2cid86.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

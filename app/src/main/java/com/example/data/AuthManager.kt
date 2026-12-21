@@ -33,6 +33,7 @@ class AuthManager(private val context: Context) {
 
     private val _currentUser = MutableStateFlow<FirebaseUser?>(auth.currentUser)
     val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
+    private var silentSignInJob: kotlinx.coroutines.Job? = null
 
     init {
         auth.addAuthStateListener { firebaseAuth ->
@@ -43,6 +44,7 @@ class AuthManager(private val context: Context) {
     fun attemptSilentSignIn(onSuccess: (FirebaseUser) -> Unit, onUnauthenticated: () -> Unit) {
         val user = auth.currentUser
         if (user != null) {
+            _currentUser.value = user
             onSuccess(user)
             return
         }
@@ -65,7 +67,8 @@ class AuthManager(private val context: Context) {
             .addCredentialOption(googleIdOption)
             .build()
 
-        scope.launch(Dispatchers.IO) {
+        silentSignInJob?.cancel()
+        silentSignInJob = scope.launch(Dispatchers.IO) {
             try {
                 val result = credentialManager.getCredential(context, request)
                 val credential = result.credential
@@ -74,6 +77,9 @@ class AuthManager(private val context: Context) {
                     val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
                     val authResult = auth.signInWithCredential(authCredential).await()
                     val signedInUser = authResult.user
+                    if (signedInUser != null) {
+                        _currentUser.value = signedInUser
+                    }
                     withContext(Dispatchers.Main) {
                         if (signedInUser != null) {
                             onSuccess(signedInUser)
@@ -106,6 +112,16 @@ class AuthManager(private val context: Context) {
         onError: (String) -> Unit,
         onCancelled: () -> Unit
     ) {
+        // Cancel any ongoing silent sign-in request so CredentialManager doesn't queue or delay the interactive picker
+        silentSignInJob?.cancel()
+
+        val existingUser = auth.currentUser
+        if (existingUser != null) {
+            _currentUser.value = existingUser
+            onSuccess(existingUser)
+            return
+        }
+
         val clientId = try {
             activity.getString(R.string.default_web_client_id)
         } catch (e: Exception) {
@@ -125,9 +141,13 @@ class AuthManager(private val context: Context) {
                 if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                     val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
-                    val authResult = auth.signInWithCredential(authCredential).await()
+                    val authResult = withContext(Dispatchers.IO) {
+                        auth.signInWithCredential(authCredential).await()
+                    }
                     val user = authResult.user
                     if (user != null) {
+                        // Immediately publish the authenticated user so the UI navigates without waiting for AuthStateListener
+                        _currentUser.value = user
                         onSuccess(user)
                     } else {
                         onError("User was null after Google authentication")
@@ -146,13 +166,16 @@ class AuthManager(private val context: Context) {
     }
 
     fun signOut(onComplete: () -> Unit) {
-        auth.signOut()
+        // Clear the Credential Manager state BEFORE signing out, otherwise the SignInScreen
+        // that appears immediately can silently auto-select the previous Google account.
+        silentSignInJob?.cancel()
         scope.launch {
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to clear credential state", e)
             } finally {
+                auth.signOut()
                 onComplete()
             }
         }
