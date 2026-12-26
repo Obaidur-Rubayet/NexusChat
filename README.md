@@ -43,7 +43,7 @@ A modern, real-time Android messaging app built with **Kotlin**, **Jetpack Compo
 | 👥 **Group chats** | Create groups, add/remove members, group admins, leave or delete |
 | ⚡ **Real-time sync** | Live messages and conversation list via Firestore listeners |
 | 🧩 **Rich messages** | Reply, react, edit, forward, pin, delete for me / everyone |
-| 🖼️ **Media** | Image sharing and voice notes |
+| 🖼️ **Media** | Image sharing |
 | ✅ **Read receipts** | Seen indicators and per-user read timestamps |
 | 🚫 **Blocking** | Block/unblock users — the direct chat disappears for the blocked user and is enforced by Security Rules |
 | 🟢 **Presence** | Online / offline and last-seen status |
